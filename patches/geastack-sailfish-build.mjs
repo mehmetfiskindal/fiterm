@@ -92,6 +92,14 @@ patch('platform/include/sailfish_keyboard.h', [
 void sailfish_keyboard_toggle_forced();`,
     `sailfish_keyboard_toggle_forced`,
   ],
+  [
+    `void sailfish_keyboard_toggle_forced();`,
+    `void sailfish_keyboard_toggle_forced();
+// Ignore input focus while another app or the home screen holds the window (SDL
+// focus lost); otherwise the keyboard stays up over every other app.
+void sailfish_keyboard_set_window_active(bool active);`,
+    `sailfish_keyboard_set_window_active`,
+  ],
 ])
 
 patch('platform/main/sailfish_keyboard.cpp', [
@@ -100,6 +108,12 @@ patch('platform/main/sailfish_keyboard.cpp', [
     `int g_focused_input = -1;
 int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown`,
     `g_forced_state`,
+  ],
+  [
+    `int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown`,
+    `int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown
+bool g_window_active = true;  // false while another app / the home screen has focus`,
+    `g_window_active = true;`,
   ],
   [
     `\t} else if (std::strcmp(method_name, "imInitiatedHide") == 0 ||
@@ -125,6 +139,11 @@ int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced sh
     `g_forced_state >= 0`,
   ],
   [
+    `\tconst bool show = g_forced_state >= 0 ? g_forced_state == 1 : activeInputId >= 0;`,
+    `\tconst bool show = g_window_active && (g_forced_state >= 0 ? g_forced_state == 1 : activeInputId >= 0);`,
+    `g_window_active &&`,
+  ],
+  [
     `void sailfish_keyboard_shutdown()`,
     `void sailfish_keyboard_toggle_forced()
 {
@@ -134,6 +153,32 @@ int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced sh
 
 void sailfish_keyboard_shutdown()`,
     `void sailfish_keyboard_toggle_forced()`,
+  ],
+  [
+    `void sailfish_keyboard_shutdown()
+{`,
+    `// Driven by the SDL focus events in sailfish_main.cpp. The compositor reports
+// focus loss when the home screen or another app takes over, and the terminal
+// input stays focused, so the keyboard has to be hidden here and kept down while
+// the window is inactive instead of being re-shown on the next frame.
+void sailfish_keyboard_set_window_active(bool active)
+{
+	if (g_window_active == active) return;
+	g_window_active = active;
+	if (!active && g_conn) {
+		updateWidgetInformation(false, g_hidden_text, true);
+		if (g_visible) callServer("hideInputMethod", nullptr);
+		g_visible = false;
+		// -1 so the next update after focus returns re-sends the focus state,
+		// activateContext and showInputMethod.
+		g_focused_input = -1;
+	}
+	std::fprintf(stderr, "[sailfish keyboard] window %s\\n", active ? "active" : "inactive");
+}
+
+void sailfish_keyboard_shutdown()
+{`,
+    `void sailfish_keyboard_set_window_active(bool active)`,
   ],
 ])
 
@@ -274,6 +319,28 @@ extern "C" int sailfish_display_rotation();`,
 \t\t\tint newH = outputH / (scale > 0 ? scale : 1);
 \t\t\tif (sailfish_display_rotation() != 0) { const int t = newW; newW = newH; newH = t; }`,
     `static int appliedRotation = 0;`,
+  ],
+  [
+    `\tif (paused) sailfish_keyboard_update(-1, false);`,
+    `\t// Hidden/minimized windows must not leave the keyboard up for the app
+\t// that takes over; -1 alone would be re-shown by the next frame.
+\tsailfish_keyboard_set_window_active(!paused);`,
+    `sailfish_keyboard_set_window_active(!paused)`,
+  ],
+  [
+    `\t\t\tcase SDL_WINDOWEVENT_FOCUS_LOST:
+                gea::embedded::ui::dispatchWindowLifecycleEvent(gea::framework::events::PointerEventType::WindowBlur);
+                break;`,
+    `\t\t\tcase SDL_WINDOWEVENT_FOCUS_LOST:
+\t\t\t\tgea::embedded::ui::dispatchWindowLifecycleEvent(gea::framework::events::PointerEventType::WindowBlur);
+\t\t\t\t// Going to the home screen or another app: drop the on-screen keyboard
+\t\t\t\t// and keep it down until our window has focus again.
+\t\t\t\tsailfish_keyboard_set_window_active(false);
+\t\t\t\tbreak;
+\t\t\tcase SDL_WINDOWEVENT_FOCUS_GAINED:
+\t\t\t\tsailfish_keyboard_set_window_active(true);
+\t\t\t\tbreak;`,
+    `sailfish_keyboard_set_window_active(false)`,
   ],
 ])
 
