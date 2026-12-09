@@ -8,6 +8,11 @@
 // DECCKM, set by the terminal emulator: arrow keys are sent as ESC O x.
 extern bool gFitermAppCursorKeys;
 
+// Sticky Ctrl/Alt armed from the toolbar. fiterm_pty_text applies them to the next
+// character and clears them; the UI polls them through "pty.read".
+extern bool gFitermStickyCtrl;
+extern bool gFitermStickyAlt;
+
 // Raw bytes to the running shell. No-op when no shell is running.
 void fiterm_pty_write_raw(const char *data, std::size_t len);
 

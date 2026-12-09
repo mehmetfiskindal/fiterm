@@ -1,7 +1,7 @@
 import { ReactiveComponent, type Element as GeaNode, type InputEvent, type KeyEvent, type Style } from '@geastack/core'
 import { NativeBridge, type PtySpawnResult } from './platform/host'
 import { TerminalBuffer, type TerminalLine } from './terminal/buffer'
-import { KeyCodes } from './terminal/keys'
+import { KeyCodes, toCtrlCode, toAltCode } from './terminal/keys'
 import { Header } from './components/Header'
 import { Toolbar } from './components/Toolbar'
 import './styles.css'
@@ -21,6 +21,9 @@ export class App extends ReactiveComponent {
   theme: ThemeName = 'silica'
   lines: TerminalLine[] = []
   inputValue = ''
+  // Sticky toolbar modifiers; mirrored into the native host (see setModifiers).
+  ctrlActive = false
+  altActive = false
   // Lines scrolled back into history (0 = live screen).
   scrollOffset = 0
   // Cell size in CSS px for the current font size.
@@ -106,6 +109,12 @@ export class App extends ReactiveComponent {
       }
       if (!this.selectMode) this.updateFromBuffer()
     }
+    // The host clears the modifiers once on-screen keyboard text has used them.
+    if (typeof res.ctrl === 'boolean' && typeof res.alt === 'boolean' &&
+        (res.ctrl !== this.ctrlActive || res.alt !== this.altActive)) {
+      this.ctrlActive = res.ctrl
+      this.altActive = res.alt
+    }
     if (res.alive !== this.alive) {
       this.alive = res.alive
     }
@@ -169,6 +178,12 @@ export class App extends ReactiveComponent {
     setTimeout(() => this.pollPty(), 5)
   }
 
+  setModifiers(ctrl: boolean, alt: boolean) {
+    this.ctrlActive = ctrl
+    this.altActive = alt
+    NativeBridge.invoke('input.modifiers', { ctrl, alt })
+  }
+
   sendToPty(data: string) {
     let out = data
     // Full-screen programs switch the arrow keys to ESC O x.
@@ -205,10 +220,20 @@ export class App extends ReactiveComponent {
     NativeBridge.invoke('keyboard.toggle', {})
   }
 
+  // Web/preview path only: on the device the host applies the modifiers itself.
+  applyModifiers(text: string): string {
+    if (!this.ctrlActive && !this.altActive) return text
+    const first = String.fromCodePoint(text.codePointAt(0) as number)
+    let out = this.ctrlActive ? toCtrlCode(first) : first
+    if (this.altActive) out = toAltCode(out)
+    this.setModifiers(false, false)
+    return out + text.slice(first.length)
+  }
+
   handleHiddenInput(e: InputEvent) {
     const val = e.target.value
     if (val.length > 0) {
-      this.sendToPty(val)
+      this.sendToPty(this.applyModifiers(val))
       this.inputValue = ''
     }
   }
@@ -359,6 +384,11 @@ export class App extends ReactiveComponent {
         )}
 
         <Toolbar
+          ctrlActive={this.ctrlActive}
+          altActive={this.altActive}
+          onToggleCtrl={() => this.setModifiers(!this.ctrlActive, this.altActive)}
+          onToggleAlt={() => this.setModifiers(this.ctrlActive, !this.altActive)}
+          onClearModifiers={() => this.setModifiers(false, false)}
           onSelect={() => this.toggleSelectMode()}
           onPaste={() => this.paste()}
           onKey={(key: string) => this.sendToPty(key)}

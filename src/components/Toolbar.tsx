@@ -1,7 +1,14 @@
-import { ReactiveComponent, type GeaElement } from '@geastack/core'
+import { Component, type GeaElement } from '@geastack/core'
 import { KeyCodes, toCtrlCode, toAltCode } from '../terminal/keys'
 
 export interface ToolbarProps {
+  // Sticky modifiers live in App: the native host consumes them when text typed on
+  // the on-screen keyboard arrives, so the UI cannot own them.
+  ctrlActive: boolean
+  altActive: boolean
+  onToggleCtrl: () => void
+  onToggleAlt: () => void
+  onClearModifiers: () => void
   onKey: (key: string) => void
   onClear: () => void
   onToggleKeyboard: () => void
@@ -12,32 +19,21 @@ export interface ToolbarProps {
   onFontSizeChange: (delta: number) => void
 }
 
-export class Toolbar extends ReactiveComponent<GeaElement, ToolbarProps> {
-  ctrlActive = false
-  altActive = false
-
+export class Toolbar extends Component<GeaElement, ToolbarProps> {
   handleKeyClick(char: string, props?: ToolbarProps) {
     let keyToSend = char
 
-    if (this.ctrlActive) {
+    if (props?.ctrlActive) {
       keyToSend = toCtrlCode(char)
-      this.ctrlActive = false
-    } else if (this.altActive) {
+      props.onClearModifiers()
+    } else if (props?.altActive) {
       keyToSend = toAltCode(char)
-      this.altActive = false
+      props.onClearModifiers()
     }
 
     if (props?.onKey) {
       props.onKey(keyToSend)
     }
-  }
-
-  toggleCtrl() {
-    this.ctrlActive = !this.ctrlActive
-  }
-
-  toggleAlt() {
-    this.altActive = !this.altActive
   }
 
   template(props?: ToolbarProps) {
@@ -69,14 +65,14 @@ export class Toolbar extends ReactiveComponent<GeaElement, ToolbarProps> {
             PASTE
           </button>
           <button
-            class={`toolbar-btn modifier ${this.ctrlActive ? 'active' : ''}`}
-            onClick={() => this.toggleCtrl()}
+            class={`toolbar-btn modifier ${props?.ctrlActive ? 'active' : ''}`}
+            onClick={() => props?.onToggleCtrl()}
           >
             CTRL
           </button>
           <button
-            class={`toolbar-btn modifier ${this.altActive ? 'active' : ''}`}
-            onClick={() => this.toggleAlt()}
+            class={`toolbar-btn modifier ${props?.altActive ? 'active' : ''}`}
+            onClick={() => props?.onToggleAlt()}
           >
             ALT
           </button>

@@ -127,6 +127,8 @@ std::string jsonResponse(bool success, const Json &data = Json::object(), const 
 } // namespace
 
 bool gFitermAppCursorKeys = false;
+bool gFitermStickyCtrl = false;
+bool gFitermStickyAlt = false;
 
 void fiterm_pty_write_raw(const char *data, std::size_t len) {
   static const bool trace = [] { const char *v = std::getenv("FITERM_TRACE"); return v && *v && *v != '0'; }();
@@ -283,7 +285,9 @@ std::string fiterm_host_invoke(const std::string &method, const std::string &pay
         {"alive", gIsAlive},
         {"bytes", accumulated.size()},
         {"b64", b64},
-        {"text", accumulated}
+        {"text", accumulated},
+        {"ctrl", gFitermStickyCtrl},
+        {"alt", gFitermStickyAlt}
       });
     }
 
@@ -357,6 +361,12 @@ std::string fiterm_host_invoke(const std::string &method, const std::string &pay
 
     if (method == "input.mode") {
       gFitermAppCursorKeys = req.value("appCursor", false);
+      return jsonResponse(true);
+    }
+
+    if (method == "input.modifiers") {
+      gFitermStickyCtrl = req.value("ctrl", false);
+      gFitermStickyAlt = req.value("alt", false);
       return jsonResponse(true);
     }
 

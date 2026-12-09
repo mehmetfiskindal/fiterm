@@ -7,11 +7,46 @@
 #include <cstring>
 #include <string>
 
+namespace {
+// Ctrl+char for the on-screen keyboard: letters -> 0x01..0x1a, plus the usual
+// punctuation mappings. Returns false when the character has no control code.
+bool ctrlCodeFor(char c, char *out) {
+  if (c >= 'a' && c <= 'z') { *out = static_cast<char>(c - 'a' + 1); return true; }
+  if (c >= 'A' && c <= 'Z') { *out = static_cast<char>(c - 'A' + 1); return true; }
+  switch (c) {
+    case ' ':
+    case '@':
+    case '2': *out = 0x00; return true;
+    case '[': *out = 0x1b; return true;
+    case '\\': *out = 0x1c; return true;
+    case ']': *out = 0x1d; return true;
+    case '^': *out = 0x1e; return true;
+    case '_': *out = 0x1f; return true;
+    case '?': *out = 0x7f; return true;
+    default: return false;
+  }
+}
+}  // namespace
+
 bool fiterm_pty_text(const char *utf8) {
   if (!utf8 || !*utf8) return true;
   std::string s(utf8);
   for (char &c : s) {
     if (c == '\n') c = '\r';
+  }
+  if (gFitermStickyCtrl || gFitermStickyAlt) {
+    // Sticky modifiers apply to the first character only, then release.
+    std::size_t first = 1;
+    while (first < s.size() && (static_cast<unsigned char>(s[first]) & 0xc0) == 0x80) ++first;
+    std::string head = s.substr(0, first);
+    if (gFitermStickyCtrl && head.size() == 1) {
+      char code;
+      if (ctrlCodeFor(head[0], &code)) head[0] = code;
+    }
+    if (gFitermStickyAlt) head.insert(0, "\x1b");
+    s.replace(0, first, head);
+    gFitermStickyCtrl = false;
+    gFitermStickyAlt = false;
   }
   fiterm_pty_write_raw(s.data(), s.size());
   return true;

@@ -15,6 +15,9 @@ export interface PtyReadResult {
   bytes: number
   b64: string
   text: string
+  // Sticky toolbar modifiers still armed in the native host.
+  ctrl?: boolean
+  alt?: boolean
 }
 
 export interface PlatformInfo {
@@ -160,6 +163,7 @@ Type '\x1b[1;32mhelp\x1b[0m' or standard shell commands.
       }
 
       case 'input.mode':
+      case 'input.modifiers':
       case 'clipboard.set':
       case 'clipboard.paste':
       case 'url.open':

@@ -92,6 +92,14 @@ patch('platform/include/sailfish_keyboard.h', [
 void sailfish_keyboard_toggle_forced();`,
     `sailfish_keyboard_toggle_forced`,
   ],
+  [
+    `void sailfish_keyboard_toggle_forced();`,
+    `void sailfish_keyboard_toggle_forced();
+// Ignore input focus while another app or the home screen holds the window (SDL
+// focus lost); otherwise the keyboard stays up over every other app.
+void sailfish_keyboard_set_window_active(bool active);`,
+    `sailfish_keyboard_set_window_active`,
+  ],
 ])
 
 patch('platform/main/sailfish_keyboard.cpp', [
@@ -100,6 +108,12 @@ patch('platform/main/sailfish_keyboard.cpp', [
     `int g_focused_input = -1;
 int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown`,
     `g_forced_state`,
+  ],
+  [
+    `int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown`,
+    `int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced shown
+bool g_window_active = true;  // false while another app / the home screen has focus`,
+    `g_window_active = true;`,
   ],
   [
     `\t} else if (std::strcmp(method_name, "imInitiatedHide") == 0 ||
@@ -125,6 +139,11 @@ int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced sh
     `g_forced_state >= 0`,
   ],
   [
+    `\tconst bool show = g_forced_state >= 0 ? g_forced_state == 1 : activeInputId >= 0;`,
+    `\tconst bool show = g_window_active && (g_forced_state >= 0 ? g_forced_state == 1 : activeInputId >= 0);`,
+    `g_window_active &&`,
+  ],
+  [
     `void sailfish_keyboard_shutdown()`,
     `void sailfish_keyboard_toggle_forced()
 {
@@ -134,6 +153,32 @@ int g_forced_state = -1;  // -1 follow input focus, 0 forced hidden, 1 forced sh
 
 void sailfish_keyboard_shutdown()`,
     `void sailfish_keyboard_toggle_forced()`,
+  ],
+  [
+    `void sailfish_keyboard_shutdown()
+{`,
+    `// Driven by the SDL focus events in sailfish_main.cpp. The compositor reports
+// focus loss when the home screen or another app takes over, and the terminal
+// input stays focused, so the keyboard has to be hidden here and kept down while
+// the window is inactive instead of being re-shown on the next frame.
+void sailfish_keyboard_set_window_active(bool active)
+{
+	if (g_window_active == active) return;
+	g_window_active = active;
+	if (!active && g_conn) {
+		updateWidgetInformation(false, g_hidden_text, true);
+		if (g_visible) callServer("hideInputMethod", nullptr);
+		g_visible = false;
+		// -1 so the next update after focus returns re-sends the focus state,
+		// activateContext and showInputMethod.
+		g_focused_input = -1;
+	}
+	std::fprintf(stderr, "[sailfish keyboard] window %s\\n", active ? "active" : "inactive");
+}
+
+void sailfish_keyboard_shutdown()
+{`,
+    `void sailfish_keyboard_set_window_active(bool active)`,
   ],
 ])
 
@@ -274,6 +319,160 @@ extern "C" int sailfish_display_rotation();`,
 \t\t\tint newH = outputH / (scale > 0 ? scale : 1);
 \t\t\tif (sailfish_display_rotation() != 0) { const int t = newW; newW = newH; newH = t; }`,
     `static int appliedRotation = 0;`,
+  ],
+  [
+    `\tif (paused) sailfish_keyboard_update(-1, false);`,
+    `\t// Hidden/minimized windows must not leave the keyboard up for the app
+\t// that takes over; -1 alone would be re-shown by the next frame.
+\tsailfish_keyboard_set_window_active(!paused);`,
+    `sailfish_keyboard_set_window_active(!paused)`,
+  ],
+  [
+    `\t\t\tcase SDL_WINDOWEVENT_FOCUS_LOST:
+                gea::embedded::ui::dispatchWindowLifecycleEvent(gea::framework::events::PointerEventType::WindowBlur);
+                break;`,
+    `\t\t\tcase SDL_WINDOWEVENT_FOCUS_LOST:
+\t\t\t\tgea::embedded::ui::dispatchWindowLifecycleEvent(gea::framework::events::PointerEventType::WindowBlur);
+\t\t\t\t// Going to the home screen or another app: drop the on-screen keyboard
+\t\t\t\t// and keep it down until our window has focus again.
+\t\t\t\tsailfish_keyboard_set_window_active(false);
+\t\t\t\tbreak;
+\t\t\tcase SDL_WINDOWEVENT_FOCUS_GAINED:
+\t\t\t\tsailfish_keyboard_set_window_active(true);
+\t\t\t\tbreak;`,
+    `sailfish_keyboard_set_window_active(false)`,
+  ],
+])
+
+// 7. Taps on a <button> (the toolbar) must not take input focus away from the
+// terminal input. The engine's tap default clears the focused input whenever the
+// tap lands outside any <input>, which drops activeInputId to -1 and makes
+// sailfish_keyboard_update() hide the on-screen keyboard.
+patch('framework/engine/touch_runtime.cpp', [
+  [
+    `\t\t\tconst int focusTarget = activeTargetId_ >= 0 ? inputAncestor(activeTargetId_) : -1;`,
+    `\t\t\tconst int focusTarget = activeTargetId_ >= 0 ? inputAncestor(activeTargetId_) : -1;
+\t\t\t// Resolved before the click handlers run: they may re-render and reuse node ids.
+\t\t\tbool tapOnButton = false;
+\t\t\t{
+\t\t\t\tauto &tapTree = gea::embedded::ui::Tree::instance();
+\t\t\t\tfor (int n = activeTargetId_; n >= 0 && n < tapTree.nodeCount(); n = tapTree.node(n).parent) {
+\t\t\t\t\tif (std::strcmp(tapTree.tagName(n), "button") == 0) { tapOnButton = true; break; }
+\t\t\t\t}
+\t\t\t}`,
+    `bool tapOnButton = false;`,
+  ],
+  [
+    `if (!targetInsideKeyboard && !keyboardDismissTap && !handlerTookFocus) {`,
+    `if (!targetInsideKeyboard && !keyboardDismissTap && !handlerTookFocus && !tapOnButton) {`,
+    `!handlerTookFocus && !tapOnButton`,
+  ],
+])
+
+// 8. Braille patterns (U+2800-U+28FF) are not in the bundled DejaVu Sans Mono, and
+// the renderer rasterizes a single TTF per family with no fallback font, so they
+// came out as "?". Add them to the fixed glyph set and draw them as 2x4 dot grids.
+const brailleList = Array.from({ length: 0x100 }, (_, i) => '0x' + (0x2800 + i).toString(16)).join(',')
+patch('framework/engine/rasterized_font.cpp', [
+  [
+    `0x2713,0x2715};`,
+    `0x2713,0x2715,${brailleList}};`,
+    `0x2800,0x2801`,
+    true,
+  ],
+  [
+    `void ensureRuntimeGlyphMetrics(const RasterizedFontData *data, int codepoint)
+{`,
+    `// Braille patterns: DejaVu Sans Mono has none, so they are drawn as dots. Bit n
+// of (codepoint - 0x2800) is dot n+1: dots 1-3 and 7 on the left, 4-6 and 8 on the
+// right; rows 0-2 hold dots 1-3 / 4-6 and row 3 holds dots 7 / 8.
+bool isBrailleCodepoint(int codepoint)
+{
+	return codepoint >= 0x2800 && codepoint <= 0x28ff;
+}
+
+void drawBrailleGlyph(std::uint8_t *dst, int stride, int width, int height, int pattern)
+{
+	static const int kDotColumn[8] = {0, 0, 0, 1, 1, 1, 0, 1};
+	static const int kDotRow[8] = {0, 1, 2, 0, 1, 2, 3, 3};
+	const float radius = std::max(1.0f, std::min(width * 0.16f, height * 0.11f));
+	for (int y = 0; y < height; ++y) {
+		for (int x = 0; x < width; ++x) {
+			float coverage = 0.0f;
+			for (int dot = 0; dot < 8; ++dot) {
+				if (!(pattern & (1 << dot))) continue;
+				const float cx = width * (kDotColumn[dot] == 0 ? 0.28f : 0.72f);
+				const float cy = height * (0.125f + 0.25f * kDotRow[dot]);
+				const float dx = (x + 0.5f) - cx;
+				const float dy = (y + 0.5f) - cy;
+				const float c = std::clamp(radius + 0.5f - std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
+				coverage = std::max(coverage, c);
+			}
+			dst[y * stride + x] = static_cast<std::uint8_t>(coverage * 255.0f + 0.5f);
+		}
+	}
+}
+
+void ensureRuntimeGlyphMetrics(const RasterizedFontData *data, int codepoint)
+{`,
+    `bool isBrailleCodepoint(int codepoint)`,
+  ],
+  [
+    `#else
+\tif (codepoint != '?' && codepoint != ' ' && stbtt_FindGlyphIndex(&slot->fontInfo, codepoint) == 0) return;
+
+\tconst float scale = stbtt_ScaleForMappingEmToPixels(&slot->fontInfo, static_cast<float>(slot->data.sizePx));
+\tif (scale <= 0.0f) return;
+`,
+    `#else
+\tif (isBrailleCodepoint(codepoint)) {
+\t\tconst float brailleScale = stbtt_ScaleForMappingEmToPixels(&slot->fontInfo, static_cast<float>(slot->data.sizePx));
+\t\tint spaceAdvance = 0;
+\t\tint spaceBearing = 0;
+\t\tstbtt_GetCodepointHMetrics(&slot->fontInfo, ' ', &spaceAdvance, &spaceBearing);
+\t\tglyph.advance = std::max(2, roundToInt(static_cast<float>(spaceAdvance) * brailleScale));
+\t\tglyph.width = codepoint == 0x2800 ? 0 : glyph.advance;
+\t\tglyph.height = slot->data.lineHeight;
+\t\tglyph.bearingX = 0;
+\t\tglyph.bearingY = slot->data.ascender;
+\t} else {
+\tif (codepoint != '?' && codepoint != ' ' && stbtt_FindGlyphIndex(&slot->fontInfo, codepoint) == 0) return;
+
+\tconst float scale = stbtt_ScaleForMappingEmToPixels(&slot->fontInfo, static_cast<float>(slot->data.sizePx));
+\tif (scale <= 0.0f) return;
+`,
+    `if (isBrailleCodepoint(codepoint)) {
+\t\tconst float brailleScale`,
+  ],
+  [
+    `\tglyph.bearingX = x0;
+\tglyph.bearingY = -y0;
+#endif
+\tif (glyph.width <= 0 || glyph.height <= 0) return;`,
+    `\tglyph.bearingX = x0;
+\tglyph.bearingY = -y0;
+\t}
+#endif
+\tif (glyph.width <= 0 || glyph.height <= 0) return;`,
+    `\t}
+#endif
+\tif (glyph.width <= 0 || glyph.height <= 0) return;`,
+  ],
+  [
+    `#else
+\tconst float scale = stbtt_ScaleForMappingEmToPixels(&slot->fontInfo, static_cast<float>(slot->data.sizePx));
+\tif (scale <= 0.0f) return;
+\tstbtt_MakeCodepointBitmap(`,
+    `#else
+\tif (isBrailleCodepoint(slotGlyph.codepoint)) {
+\t\tdrawBrailleGlyph(slot->atlas + slotGlyph.sourceY * data->atlasWidth + slotGlyph.sourceX,
+\t\t    data->atlasWidth, slotGlyph.width, slotGlyph.height, slotGlyph.codepoint - 0x2800);
+\t\treturn;
+\t}
+\tconst float scale = stbtt_ScaleForMappingEmToPixels(&slot->fontInfo, static_cast<float>(slot->data.sizePx));
+\tif (scale <= 0.0f) return;
+\tstbtt_MakeCodepointBitmap(`,
+    `drawBrailleGlyph(slot->atlas`,
   ],
 ])
 
