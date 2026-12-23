@@ -30,6 +30,18 @@ patch('CMakeLists.txt', [
   ],
 ])
 
+// 1b. The engine's "[gea.perf] fps=..." stdout line floods the phone's small
+// volatile journal. Compile it out by default; FITERM_PERF_LOG=1 re-enables it.
+{
+  const perfLogDefine = `  GEA_FRAME_PERF_LOG=${process.env.FITERM_PERF_LOG === '1' ? 1 : 0}`
+  const file = path.join(stage, 'CMakeLists.txt')
+  const original = readFileSync(file, 'utf8')
+  const source = original
+    .replace(/^  GEA_FRAME_PERF_LOG=\d\n/gm, '')
+    .replace('  FITERM_SAILFISH=1\n', `  FITERM_SAILFISH=1\n${perfLogDefine}\n`)
+  if (source !== original) writeFileSync(file, source)
+}
+
 // 2. Bind declared global fitermHostInvoke in generated/index.cpp
 {
   const generatedEntry = path.join(stage, 'generated/index.cpp')
