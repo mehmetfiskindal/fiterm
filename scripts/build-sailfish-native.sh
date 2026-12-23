@@ -6,6 +6,7 @@
 #   bash scripts/build-sailfish-native.sh --prepare       # regenerate sources first
 #   bash scripts/build-sailfish-native.sh --prepare-only  # regenerate + patch only
 #   JOBS=2 bash scripts/build-sailfish-native.sh          # limit parallelism
+#   FITERM_PERF_LOG=1 bash scripts/build-sailfish-native.sh  # keep the [gea.perf] stdout line
 #
 set -euo pipefail
 
